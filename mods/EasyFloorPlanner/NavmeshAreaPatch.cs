@@ -37,6 +37,15 @@ namespace EasyFloorPlanner
 
         private static bool _warned;
 
+        /// <summary>The walkable area last built (this machine), in world units.</summary>
+        public static Bounds Area { get; private set; } = new Bounds(VanillaCentre, VanillaSize);
+
+        /// <summary>
+        /// Whether that area is more than <see cref="PathfindingBudget.BigFactor"/> times vanilla's: the
+        /// test for "a restaurant grown past vanilla's size" (path budget, buffet choice).
+        /// </summary>
+        public static bool BigRestaurant { get; private set; }
+
         private static void Prefix(LayoutView __instance, LayoutView.InitialViewData view_data)
         {
             if (__instance.IsInitialised || view_data.Floorplan?.Tiles == null || view_data.Floorplan.Tiles.Count == 0)
@@ -77,7 +86,10 @@ namespace EasyFloorPlanner
             area.Encapsulate(new Vector3(minX - SpawnReach, 0f, CustomerSpawnZ));
             box.center = new Vector3(area.center.x, VanillaCentre.y, area.center.z);
             box.size = new Vector3(area.size.x, VanillaSize.y, area.size.z);
-            PathfindingBudget.Fit(area.size.x * area.size.z > VanillaSize.x * VanillaSize.z * PathfindingBudget.BigFactor);
+            Area = area;
+            BigRestaurant = area.size.x * area.size.z > VanillaSize.x * VanillaSize.z * PathfindingBudget.BigFactor;
+            CustomerPathing.BuffetWalk.Invalidate();
+            PathfindingBudget.Fit(BigRestaurant);
         }
     }
 

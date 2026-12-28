@@ -514,6 +514,13 @@ namespace EasyFloorPlanner
                 apply = Pressed(input.MenuSelect);
                 cancel = Pressed(input.MenuCancel) || Pressed(input.MenuTrigger);
             }
+#if DEBUG
+            if (SelfTest.Active)
+            {
+                // The self-test calls the editor directly; someone touching the mouse must not edit too.
+                paintDown = paintPressed = pick = nextBrush = prevBrush = toggleMode = undo = apply = cancel = false;
+            }
+#endif
 
             if (cancel && BoxStart.HasValue)
             {

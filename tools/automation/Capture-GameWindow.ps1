@@ -9,11 +9,14 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 }
 "@
 [W]::SetProcessDPIAware() | Out-Null
 $p = Get-Process $Process -ErrorAction Stop | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 if (-not $p) { throw "No window for $Process" }
+# This copies the screen, so with another program in front it would photograph that instead.
+if ([W]::GetForegroundWindow() -ne $p.MainWindowHandle) { throw "$Process isn't in front" }
 $r = New-Object W+RECT; [W]::GetClientRect($p.MainWindowHandle, [ref]$r) | Out-Null
 $pt = New-Object W+POINT; [W]::ClientToScreen($p.MainWindowHandle, [ref]$pt) | Out-Null
 $w = $r.R - $r.L; $h = $r.B - $r.T

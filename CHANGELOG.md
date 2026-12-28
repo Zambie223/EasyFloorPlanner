@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.5 (2026-12-28)
+
+- **Fixed: leaving customers vanished at their seats in big restaurants.** The game deletes leaving customers once they're more than 10 tiles from the middle of the restaurant, assuming that's outside. In a restaurant grown past that, customers at the far seats disappeared the moment they got up. They now walk out of the door first. Restaurants within the normal size behave exactly as before.
+- **Customers in big restaurants take the shortest walk to a buffet.** The game picks the buffet nearest in a straight line, even through walls, and for dishes customers put together themselves, such as sundaes, it ignores distance completely. In a big restaurant that sent customers from one end to the other. In restaurants grown past the normal size, customers now go to the buffet that's the shortest walk away, and keep heading to it while it still has their food. Normal-sized restaurants behave exactly as before. (This changes 0.4.4's "exactly the same results" for big restaurants only.)
+- **Fixed: customers sometimes froze in front of a buffet for about 8 seconds in big restaurants.** The game let them stop slightly too far away to take anything. They now walk right up to it.
+- **Fixed:** the description of the Customer order checks setting had a character the game's menu font can't show.
+- **Compatibility:** works online with 0.4.0 to 0.4.4 players (the network messages haven't changed). The customer fixes run on the host's game, so it's the host's version that counts.
+- **Testing:** 0.4.2 to 0.4.4 were released without a run of the automated in-game test. This version was tested, which covers their changes too.
+
 ## 0.4.4 (2026-11-19)
 
 - **Faster busy days in big restaurants.** Two of the game's per-frame customer checks did far more work than needed with hundreds of customers:

@@ -140,6 +140,15 @@ Mod List is a separate mod, by the same author, that adds a **Mods** button to t
   - The game's own day camera can't fit a restaurant much wider than about 45 tiles; use the camera zoom and pan (see Camera) or set a camera area.
 - New rooms can be a kitchen or a dining room. Garden tiles can't be edited yet.
 
+## Customers in big restaurants
+
+The base game assumes restaurants stay small, and some of its customer behaviour goes wrong when they don't. In a restaurant grown past the normal size, the mod corrects it:
+
+- **Leaving:** customers walk out of the front door. In the base game, they vanish at their seat if it's more than 10 tiles from the middle. The day ends once the last customer has left, so it can end a little later.
+- **Buffets:** customers go to the buffet that's the shortest walk away and still has what they want, and walk right up to it. The base game goes by straight lines through walls (or, for sundaes, ignores distance), and customers sometimes stop just out of reach.
+
+This runs on the host's game. Normal-sized restaurants play as in the base game.
+
 ## Requirements
 
 - The **Harmony** Workshop item (id `2898033283`).
@@ -193,10 +202,11 @@ You only need this to work on the mod. To play, use the released files.
 - Add `-p:DeployMod=false` to build without copying.
 - The game must be restarted to pick up a rebuilt DLL.
 
-**Automated in-game test:** Debug builds contain a self-test, and `tools/Run-SelfTest.ps1` runs it hands-free. It needs AutoHotkey v2.
+**Automated in-game test:** Debug builds contain a self-test, and `tools/Run-SelfTest.ps1` runs it hands-free. It needs AutoHotkey v2. Leave the game window in front while it runs: the game ignores input otherwise, and the input checks fail.
 - It launches the game through Steam and gets through the menus.
 - It starts a restaurant, then makes and checks layout edits.
 - Add `-Setting Turbo` (or another setting's name) to start in that setting.
+- Add `-Observe 3` to load the save in slot 3 instead, play one day and record how every customer walks. `tools/analyze_observe.py` summarises the recording.
 - **Saves are protected.** The mod blocks save writes while the test runs, and the script backs up your saves and checks they're unchanged.
 - **Hands off:** don't use the PC while it runs, since keys go to the game window.
 - Output goes to `_testruns\` (git-ignored).

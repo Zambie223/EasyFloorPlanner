@@ -74,7 +74,11 @@ namespace EasyFloorPlanner
             // keep them off for the whole session so results reflect this mod alone.
             try
             {
-                SelfTest.IsolateFromOtherMods();
+                // Observe mode watches a real save as the player plays it, other mods included.
+                if (SelfTest.ObserveSlot == 0)
+                {
+                    SelfTest.IsolateFromOtherMods();
+                }
             }
             catch (Exception e)
             {
@@ -98,11 +102,20 @@ namespace EasyFloorPlanner
                     if (_waitUntil < 0f)
                     {
                         _waitUntil = now + 5f; // Let HQ finish spawning its layout and dish items.
-                        Log("in HQ; starting a random restaurant in 5s.");
+                        Log(SelfTest.ObserveSlot > 0 ? $"in HQ; loading slot {SelfTest.ObserveSlot} in 5s." : "in HQ; starting a random restaurant in 5s.");
                         return;
                     }
                     if (now < _waitUntil)
                     {
+                        return;
+                    }
+                    if (SelfTest.ObserveSlot > 0)
+                    {
+                        if (LoadObservedSlot(SelfTest.ObserveSlot))
+                        {
+                            _stage = Stage.WaitKitchen;
+                            _waitUntil = now + 180f;
+                        }
                         return;
                     }
                     if (SelfTest.ForceSetting != null && !_settingForced)
@@ -222,7 +235,7 @@ namespace EasyFloorPlanner
 
         private void RunStep(int index)
         {
-            Action[] steps = SelfTest.Survey ? new Action[] { StepGroundSurvey } : new Action[]
+            Action[] steps = SelfTest.ObserveSlot > 0 ? ObserveSteps() : SelfTest.Survey ? new Action[] { StepGroundSurvey } : new Action[]
             {
                 StepBaseline,
                 StepSettingsOptions,
@@ -2847,6 +2860,10 @@ namespace EasyFloorPlanner
             Shot("18-play-camera-zoomed");
         }
 
+        // Since 0.4.2 the camera pans parallel to the ground, so 0.3 screens of pan moves the middle by
+        // ~0.2 of the view (perspective); before that it was at least 0.22.
+        private const float PanMoves = 0.15f;
+
         private void StepPlayCameraPan()
         {
             if (StepElapsed < 0.1f)
@@ -2854,12 +2871,12 @@ namespace EasyFloorPlanner
                 PlayCamera.TestSet(2f, new Vector2(0f, -0.3f)); // look further down (towards the street)
             }
             float y = Camera.main != null ? Camera.main.WorldToViewportPoint(RestaurantCentre()).y : 0f;
-            if (y < _centreYBefore + 0.2f && StepElapsed < 5f)
+            if (y < _centreYBefore + PanMoves && StepElapsed < 5f)
             {
                 Retry(0.5f);
                 return;
             }
-            Check(y > _centreYBefore + 0.2f, $"panning down moves the restaurant up the screen (centre at viewport y {y:0.000}, was {_centreYBefore:0.000})");
+            Check(y > _centreYBefore + PanMoves, $"panning down moves the restaurant up the screen (centre at viewport y {y:0.000}, was {_centreYBefore:0.000})");
             Shot("19-play-camera-panned");
         }
 
@@ -2896,11 +2913,41 @@ namespace EasyFloorPlanner
 
         private static ClaimsInput _otherUi;
 
+        /// <summary>
+        /// The game offers input to nobody while its window isn't in front, so the mouse checks can't
+        /// pass then. Waits up to a minute for the window, then fails with that reason. True = go on.
+        /// </summary>
+        private bool WaitForFocus(string what)
+        {
+            if (Platforms.Platform.Current.GameHasFocus)
+            {
+                return true;
+            }
+            if (StepElapsed > 60f)
+            {
+                Fail($"couldn't check {what}: the game window wasn't in front for 60s (another program was being used)");
+                return false;
+            }
+            if (!_loggedFocus)
+            {
+                _loggedFocus = true;
+                Log($"the game window isn't in front; waiting up to 60s to check {what}.");
+            }
+            Retry(0.5f);
+            return false;
+        }
+
+        private static bool _loggedFocus;
+
         private void StepCameraOtherUiOpen()
         {
-            if (StepElapsed < 0.1f)
+            if (_otherUi == null)
             {
-                Check(PlayCamera.TestMouseFree, "with no other UI open, the camera may use the mouse");
+                if (!WaitForFocus("that the camera shares the mouse with other UIs"))
+                {
+                    return;
+                }
+                Check(PlayCamera.TestMouseFree, $"with no other UI open, the camera may use the mouse ({PlayCamera.TestMouseState})");
                 _otherUi = new ClaimsInput();
                 Controllers.LocalInputSourceConsumers.Register(_otherUi);
                 Retry(0.5f);
@@ -2919,7 +2966,10 @@ namespace EasyFloorPlanner
                 Retry(0.5f);
                 return;
             }
-            Check(PlayCamera.TestMouseFree, "once the other UI closes, the camera uses the mouse again");
+            if (WaitForFocus("that the camera gets the mouse back"))
+            {
+                Check(PlayCamera.TestMouseFree, $"once the other UI closes, the camera uses the mouse again ({PlayCamera.TestMouseState})");
+            }
         }
 
         // ---- "Camera Controls" in the pause menu ----
@@ -3305,7 +3355,6 @@ namespace EasyFloorPlanner
         private static LayoutBlueprint _dayExpected;
         private static Bounds _dayBounds;
         private static Vector3 _dayTablePos;
-        private static List<Vector3> _dayChairPos = new List<Vector3>();
         private static bool _haveDay;
         private static int _pausedLogs, _dayShots;
         private static float _nextDayLog;
@@ -3934,7 +3983,6 @@ namespace EasyFloorPlanner
                             _dayExpected = ReadLayout();
                             _dayBounds = CurrentBounds();
                             _dayTablePos = (Vector3)q;
-                            _dayChairPos = ourChairs.Select(c => Pos(c)).ToList();
                             _haveDay = true;
                             return;
                         }
@@ -4087,15 +4135,22 @@ namespace EasyFloorPlanner
 
         private void StepWatchCustomers()
         {
-            if (!_haveDay || !Has<SIsDayTime>())
+            if (!_haveDay)
             {
+                return;
+            }
+            if (!Has<SIsDayTime>())
+            {
+                Fail($"the day ended after {StepElapsed:0}s and no customer had sat at the moved table (see day-*.png)");
                 return;
             }
             float now = UnityEngine.Time.realtimeSinceStartup;
 
+            // Any chair beside the table counts, not only the ones that moved with it: vanilla's
+            // CreateChairs adds one on every free side.
             foreach (Entity c in AllWith<CApplianceChair>())
             {
-                if (_dayChairPos.Any(p => (Pos(c) - p).sqrMagnitude < 0.01f) && EntityManager.GetComponentData<CApplianceChair>(c).Occupant != default)
+                if (IsOrthNeighbour(Pos(c), _dayTablePos) && EntityManager.GetComponentData<CApplianceChair>(c).Occupant != default)
                 {
                     Check(true, $"a customer walked onto the new floor and sat at the moved table after {StepElapsed:0}s");
                     _seated = true;

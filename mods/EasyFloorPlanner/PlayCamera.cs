@@ -580,6 +580,14 @@ namespace EasyFloorPlanner
             LastMouseFree = mouseOk;
             Keyboard kb = mouseOk ? Keyboard.current : null;
             Mouse mouse = mouseOk ? Mouse.current : null;
+#if DEBUG
+            if (SelfTest.Active)
+            {
+                // The self-test moves the camera itself; someone touching the mouse must not move it too.
+                kb = null;
+                mouse = null;
+            }
+#endif
             if (!mouseOk)
             {
                 MiddleDragged = true; // a drag that was under way doesn't end in a reset click
@@ -843,6 +851,19 @@ namespace EasyFloorPlanner
         internal static void TestSetFollowSilently(bool on) => Follow = on;
 
         internal static bool TestMouseFree => MouseFree();
+
+        /// <summary>What <see cref="MouseFree"/> looks at, so a failed check says why.</summary>
+        internal static string TestMouseState
+        {
+            get
+            {
+                var players = PlayersField?.GetValue(InputSourceIdentifier.DefaultInputSource) as Dictionary<int, PlayerData>;
+                string each = players == null ? "players unreadable" : string.Join(", ", players.Select(kv =>
+                    $"player {kv.Key}: locked {kv.Value.Lock?.IsLocked}, last unclaimed {(Unclaimed.TryGetValue(kv.Key, out int f) ? $"{Time.frameCount - f} frame(s) ago" : "never")}"));
+                return $"window in front {Platforms.Platform.Current.GameHasFocus}, mouse {Mouse.current != null}, keyboard {Keyboard.current != null}, {each}";
+            }
+        }
+
         internal static bool TestProbeLast => LocalInputSourceConsumers.Consumers.Count > 0 && LocalInputSourceConsumers.Consumers[0] == Probe;
 
         internal static int TestLocalChefCount => LocalChefs().Count;

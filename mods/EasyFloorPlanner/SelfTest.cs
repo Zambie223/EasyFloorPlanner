@@ -39,6 +39,18 @@ namespace EasyFloorPlanner
         /// <summary>Survey mode: only record the setting's ground (GroundSurvey), then quit.</summary>
         public static bool Survey { get; private set; }
 
+        /// <summary>Observe mode: load this full-save slot (1-5) and watch one day of customers instead of testing (0 = off).</summary>
+        public static int ObserveSlot { get; private set; }
+
+        /// <summary>Observe mode: stop after this many minutes even if the day hasn't ended.</summary>
+        public static float ObserveMinutes { get; private set; } = 12f;
+
+        /// <summary>Observe mode: complete the restaurant's booking desk every this many seconds (0 = leave it alone).</summary>
+        public static float ObserveDeskEvery { get; private set; }
+
+        /// <summary>Observe mode: turn this mod's customer pathing fixes off (CustomerPathing.TestVanilla), for a comparison run.</summary>
+        public static bool ObserveVanilla { get; private set; }
+
         /// <summary>
         /// Removes other mods' Harmony patches on LayoutView for this test session only (in memory),
         /// so results reflect this mod alone. Example: Kitchen Designer Plus prefixes
@@ -117,6 +129,7 @@ namespace EasyFloorPlanner
             QuitWhenDone = false;
             ForceSetting = null;
             Survey = false;
+            ObserveSlot = 0;
             foreach (string raw in lines.Skip(2))
             {
                 string line = raw.Trim();
@@ -127,6 +140,24 @@ namespace EasyFloorPlanner
                 else if (line.StartsWith("setting=", StringComparison.OrdinalIgnoreCase))
                 {
                     ForceSetting = line.Substring("setting=".Length).Trim();
+                }
+                else if (line.StartsWith("observe=", StringComparison.OrdinalIgnoreCase) && int.TryParse(line.Substring("observe=".Length).Trim(), out int slot))
+                {
+                    ObserveSlot = slot;
+                }
+                else if (line.StartsWith("observeMinutes=", StringComparison.OrdinalIgnoreCase)
+                         && float.TryParse(line.Substring("observeMinutes=".Length).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float minutes))
+                {
+                    ObserveMinutes = minutes;
+                }
+                else if (line.StartsWith("observeDesk=", StringComparison.OrdinalIgnoreCase)
+                         && float.TryParse(line.Substring("observeDesk=".Length).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float every))
+                {
+                    ObserveDeskEvery = every;
+                }
+                else if (line.Equals("observeVanilla", StringComparison.OrdinalIgnoreCase))
+                {
+                    ObserveVanilla = true;
                 }
                 else if (line.Equals("survey", StringComparison.OrdinalIgnoreCase))
                 {
@@ -143,7 +174,7 @@ namespace EasyFloorPlanner
                 ShotDir = null;
             }
             Active = true;
-            ModMain.Log($"[SELFTEST] ACTIVE. Saves are blocked. Screenshots: {ShotDir ?? "(none)"}. Quit when done: {QuitWhenDone}. Setting: {ForceSetting ?? "(HQ's current)"}.{(Survey ? " Survey only." : "")}");
+            ModMain.Log($"[SELFTEST] ACTIVE. Saves are blocked. Screenshots: {ShotDir ?? "(none)"}. Quit when done: {QuitWhenDone}. Setting: {ForceSetting ?? "(HQ's current)"}.{(Survey ? " Survey only." : "")}{(ObserveSlot > 0 ? $" Observe slot {ObserveSlot} for up to {ObserveMinutes:0} min, desk every {ObserveDeskEvery:0.##} s, pathing fixes {(ObserveVanilla ? "OFF" : "on")}." : "")}");
         }
     }
 

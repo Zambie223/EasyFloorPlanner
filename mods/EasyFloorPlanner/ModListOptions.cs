@@ -113,7 +113,7 @@ namespace EasyFloorPlanner
                     ["id"] = "orderCheckEvery",
                     ["type"] = "choice",
                     ["label"] = "Customer order checks",
-                    ["description"] = "Host's setting. Less often is faster when very busy; customers react a little later.",
+                    ["description"] = "Host's setting. Less often is faster when very busy. Customers react a little later.",
                     ["choices"] = new[] { "1", "2", "3", "4" },
                     ["labels"] = new[] { "Every frame", "Every 2nd frame", "Every 3rd frame", "Every 4th frame" },
                     ["enabled"] = (Func<bool>)(() => !IsClient),

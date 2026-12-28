@@ -29,10 +29,20 @@ param(
     # Optional restaurant setting to start the run in, e.g. -Setting Turbo (default: whatever HQ has selected).
     [string]$Setting,
     # Survey only: record what the setting uses as ground (logs + a top-down picture), then quit. About 2 minutes.
-    [switch]$Survey
+    [switch]$Survey,
+    # Observe only: load this full-save slot (1-5), start the day and record the customers until night
+    # (CSV files in the run folder, see SelfTestObserve.cs). Saves stay blocked. Copy the save into a
+    # spare slot first.
+    [int]$Observe = 0,
+    [int]$ObserveMinutes = 12,
+    # Observe only: complete the restaurant's booking desk every this many seconds (0 = never).
+    [double]$ObserveDeskEvery = 0,
+    # Observe only: turn the mod's customer pathing fixes off, for a before/after comparison.
+    [switch]$ObserveVanilla
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Observe -gt 0) { $TimeoutMinutes = [Math]::Max($TimeoutMinutes, $ObserveMinutes + 6) }
 $repo = Split-Path -Parent $PSScriptRoot
 $gameDir = if ($env:PLATEUP_GAME_DIR) { $env:PLATEUP_GAME_DIR } else { "${env:ProgramFiles(x86)}\Steam\steamapps\common\PlateUp\PlateUp" }
 $modDir = Join-Path $gameDir 'Mods\EasyFloorPlanner'
@@ -46,7 +56,11 @@ $run = Join-Path $repo ("_testruns\" + (Get-Date -Format 'yyyy-MM-dd_HHmmss'))
 $shots = Join-Path $run 'shots'
 New-Item -ItemType Directory -Force $shots | Out-Null
 
-function Say($m) { Write-Host "[$(Get-Date -Format HH:mm:ss)] $m" }
+function Say($m) {
+    $line = "[$(Get-Date -Format HH:mm:ss)] $m"
+    Write-Host $line
+    Add-Content -Path (Join-Path $run 'runner.log') -Value $line -Encoding utf8 # so a failed run can be explained later
+}
 function Send-Key([string]$key) {
     $p = Start-Process $ahkExe -ArgumentList "`"$ahkScript`" $key" -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "AutoHotkey failed to send '$key' (exit $($p.ExitCode)); is the game window open?" }
@@ -101,6 +115,9 @@ $expiry = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + ($TimeoutMinutes * 60) 
 $flagLines = @("$expiry", $shots, 'quit')
 if ($Setting) { $flagLines += "setting=$Setting" }
 if ($Survey) { $flagLines += 'survey' }
+if ($Observe -gt 0) { $flagLines += "observe=$Observe"; $flagLines += "observeMinutes=$ObserveMinutes" }
+if ($ObserveDeskEvery -gt 0) { $flagLines += 'observeDesk=' + $ObserveDeskEvery.ToString([Globalization.CultureInfo]::InvariantCulture) }
+if ($ObserveVanilla) { $flagLines += 'observeVanilla' }
 [IO.File]::WriteAllLines((Join-Path $modDir 'selftest.flag'), $flagLines)
 $script:launchTime = Get-Date
 Start-Process 'steam://rungameid/1599600'

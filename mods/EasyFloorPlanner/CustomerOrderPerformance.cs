@@ -38,6 +38,12 @@ namespace EasyFloorPlanner
         ///   only has CPartialOrderAcceptance (whose group it never reads), so a partial acceptance's
         ///   group is Entity.Null here too.
         /// If anything fails before writing, vanilla runs instead (and keeps running for the session).
+        ///
+        /// Exception, on purpose (2026-12-08): in a restaurant grown past vanilla's size, the winner
+        /// is chosen by walking distance and a customer keeps the buffet it's heading to
+        /// (WalkingWinner). That also covers piecemeal orders (sundaes), which vanilla's quirk above
+        /// leaves out: it never matches them to a customer, so none are pruned and HandleBuffetUsers
+        /// sends the customer to whichever buffet comes last in the query, near or far.
         /// </summary>
         [HarmonyPatch(typeof(PruneBuffetsByDistance), "OnUpdate")]
         internal static class PrunePatch
@@ -64,6 +70,10 @@ namespace EasyFloorPlanner
                 {
                     ctx.Set(entity, value);
                 }
+                foreach ((Entity customer, CMoveToLocation move) in Closer)
+                {
+                    ctx.Set(customer, move);
+                }
                 return false;
             }
         }
@@ -72,11 +82,27 @@ namespace EasyFloorPlanner
         {
             public Entity Entity;
             public CItemTransferAccept Value;
+            public Entity Source;
             public Vector3 SourceForward;
         }
 
         private static readonly Dictionary<(Entity group, int member), List<Candidate>> Buckets = new Dictionary<(Entity, int), List<Candidate>>();
         private static readonly Stack<List<Candidate>> Spare = new Stack<List<Candidate>>();
+        private static readonly List<Vector3> Fronts = new List<Vector3>();
+
+        /// <summary>
+        /// Customers on their way to a buffet that should walk closer to it (big restaurants only).
+        /// Vanilla lets them stop up to 0.25 tiles from the buffet's front (HandleBuffetUsers), but
+        /// they can only take an item within 0.2, so one that stops in between stands frozen for ~8 s,
+        /// until CustomerView.CheckForStuck puts it on the spot. PlanPrune fills this.
+        /// </summary>
+        private static readonly List<(Entity customer, CMoveToLocation move)> Closer = new List<(Entity, CMoveToLocation)>();
+        private const float BuffetStoppingDistance = 0.1f;
+
+#if DEBUG
+        /// <summary>Observe mode: a customer picks a buffet it isn't already heading to (customer, position, all buffet fronts, pick).</summary>
+        internal static Action<Entity, Vector3, List<Vector3>, int> TestChoice;
+#endif
 
         internal static List<(Entity, CItemTransferAccept)> PlanPrune(PruneBuffetsByDistance system)
         {
@@ -87,7 +113,9 @@ namespace EasyFloorPlanner
                 Spare.Push(l);
             }
             Buckets.Clear();
+            Closer.Clear();
             var writes = new List<(Entity, CItemTransferAccept)>();
+            bool walk = CustomerPathing.BuffetWalk.Active;
 
             using (NativeArray<Entity> accepts = system.Acceptances.ToEntityArray(Allocator.Temp))
             using (NativeArray<CItemTransferAccept> acceptValues = system.Acceptances.ToComponentDataArray<CItemTransferAccept>(Allocator.Temp))
@@ -102,8 +130,9 @@ namespace EasyFloorPlanner
                     }
                     bool order = Has<COrderAcceptance>(em, e);
                     COrderAcceptance oa = order ? em.GetComponentData<COrderAcceptance>(e) : default;
-                    int member = order ? oa.MemberIndex
-                        : Has<CPartialOrderAcceptance>(em, e) ? em.GetComponentData<CPartialOrderAcceptance>(e).MemberIndex : -1;
+                    CPartialOrderAcceptance partial = !order && Has<CPartialOrderAcceptance>(em, e)
+                        ? em.GetComponentData<CPartialOrderAcceptance>(e) : new CPartialOrderAcceptance { MemberIndex = -1 };
+                    int member = order ? oa.MemberIndex : partial.MemberIndex;
                     if (!Has<CItemTransferProposal>(em, value.Proposal))
                     {
                         continue;
@@ -113,16 +142,18 @@ namespace EasyFloorPlanner
                     {
                         continue;
                     }
-                    var key = (oa.Group, member);
+                    // The quirk in the summary: vanilla leaves a partial acceptance's group out.
+                    var key = (order || !walk ? oa.Group : partial.Group, member);
                     if (!Buckets.TryGetValue(key, out List<Candidate> list))
                     {
                         list = Spare.Count > 0 ? Spare.Pop() : new List<Candidate>();
                         Buckets[key] = list;
                     }
-                    list.Add(new Candidate { Entity = e, Value = value, SourceForward = em.GetComponentData<CPosition>(proposal.Source).ForwardPosition });
+                    list.Add(new Candidate { Entity = e, Value = value, Source = proposal.Source, SourceForward = em.GetComponentData<CPosition>(proposal.Source).ForwardPosition });
                 }
             }
 
+            using (NativeArray<Entity> users = system.BuffetUsers.ToEntityArray(Allocator.Temp))
             using (NativeArray<CPosition> positions = system.BuffetUsers.ToComponentDataArray<CPosition>(Allocator.Temp))
             using (NativeArray<CBelongsToGroup> groups = system.BuffetUsers.ToComponentDataArray<CBelongsToGroup>(Allocator.Temp))
             {
@@ -132,21 +163,33 @@ namespace EasyFloorPlanner
                     {
                         continue;
                     }
-                    float best = 99999f;
-                    int winner = -1;
                     for (int i = 0; i < list.Count; i++)
                     {
                         CItemTransferAccept pruned = list[i].Value;
                         pruned.Status = ItemAcceptStatus.Pruned;
                         pruned.PrunedBy = system;
                         writes.Add((list[i].Entity, pruned));
-                        float d = (list[i].SourceForward - positions[u].Position).sqrMagnitude;
-                        if (winner < 0 || d < best)
+                    }
+                    if (walk && Has<CGoingToBuffet>(em, users[u]) && Has<CMoveToLocation>(em, users[u]))
+                    {
+                        CMoveToLocation move = em.GetComponentData<CMoveToLocation>(users[u]);
+                        if (move.StoppingDistance > BuffetStoppingDistance)
                         {
-                            winner = i;
-                            best = d;
+                            move.StoppingDistance = BuffetStoppingDistance;
+                            Closer.Add((users[u], move));
                         }
                     }
+                    int winner = walk ? WalkingWinner(em, users[u], positions[u].Position, list) : -1;
+                    if (winner < 0)
+                    {
+                        winner = StraightLineWinner(positions[u].Position, list);
+                    }
+#if DEBUG
+                    if (TestChoice != null && winner >= 0 && !(Has<CGoingToBuffet>(em, users[u]) && em.GetComponentData<CGoingToBuffet>(users[u]).Buffet == list[winner].Source))
+                    {
+                        TestChoice(users[u], positions[u].Position, list.ConvertAll(c => c.SourceForward), winner);
+                    }
+#endif
                     if (winner >= 0)
                     {
                         writes.Add((list[winner].Entity, list[winner].Value));
@@ -154,6 +197,55 @@ namespace EasyFloorPlanner
                 }
             }
             return writes;
+        }
+
+        /// <summary>Vanilla's choice: the first candidate whose buffet front is nearest in a straight line.</summary>
+        private static int StraightLineWinner(Vector3 from, List<Candidate> list)
+        {
+            float best = 99999f;
+            int winner = -1;
+            for (int i = 0; i < list.Count; i++)
+            {
+                float d = (list[i].SourceForward - from).sqrMagnitude;
+                if (winner < 0 || d < best)
+                {
+                    winner = i;
+                    best = d;
+                }
+            }
+            return winner;
+        }
+
+        /// <summary>
+        /// Big restaurants only (2026-12-08, the user's choice). Vanilla re-picks the straight-line
+        /// nearest buffet every frame from where the customer stands, and for piecemeal orders it
+        /// doesn't look at distance at all, so customers crossed the restaurant past stocked buffets
+        /// (up to 57 tiles), often finding the item gone and being sent elsewhere. Here:
+        /// 1. a customer already heading to a buffet (CGoingToBuffet) keeps it while it still offers
+        ///    their item (vanilla's HandleBuffetUsers then just confirms it);
+        /// 2. otherwise the buffet with the shortest walk wins (CustomerPathing.BuffetWalk), the first
+        ///    one on ties, as in vanilla.
+        /// Returns -1 to fall back to vanilla's straight line (no grid, or none reachable).
+        /// </summary>
+        private static int WalkingWinner(EntityManager em, Entity customer, Vector3 from, List<Candidate> list)
+        {
+            if (Has<CGoingToBuffet>(em, customer))
+            {
+                Entity current = em.GetComponentData<CGoingToBuffet>(customer).Buffet;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list[i].Source == current)
+                    {
+                        return i;
+                    }
+                }
+            }
+            Fronts.Clear();
+            foreach (Candidate c in list)
+            {
+                Fronts.Add(c.SourceForward);
+            }
+            return CustomerPathing.BuffetWalk.Nearest(from, Fronts);
         }
 
         private static bool Has<T>(EntityManager em, Entity e) where T : struct, IComponentData => e != Entity.Null && em.Exists(e) && em.HasComponent<T>(e);
